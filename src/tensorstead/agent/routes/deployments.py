@@ -562,6 +562,11 @@ def _resolve_host_network(requirements: Any, config: dict[str, Any]) -> None:
     # address a peer must actually reach this rank on.
     environment["VLLM_HOST_IP"] = address
 
+    rdma_interfaces = config.get("rdma_interfaces")
+    if rdma_interfaces:
+        _resolve_rdma_devices(environment, [str(name) for name in rdma_interfaces])
+        return
+
     device = host_network.rdma_device(str(interface))
     if device is None:
         # Plain Ethernet: no RDMA device, so nothing further to resolve and the
@@ -591,6 +596,75 @@ def _resolve_host_network(requirements: Any, config: dict[str, Any]) -> None:
             },
         )
     environment.setdefault(_IB_GID_VARIABLE, str(gid_index))
+
+
+def _resolve_rdma_devices(environment: dict[str, str], interfaces: list[str]) -> None:
+    """Every declared interface's RoCE device, for a data path wider than one.
+
+    A DGX Spark's QSFP port is two PCIe functions, each with its own RoCE device.
+    The collective library stripes channels across every device it is given, so
+    listing both is what lets one port's traffic use both functions' lanes.
+
+    Each interface is resolved against **its own** IPv4, so the GID the library
+    is told to use is the one that encodes the address on that function's link --
+    not the bootstrap interface's address, which the other device does not carry.
+
+    Refuses rather than narrows. Dropping an unresolvable interface and starting
+    on the rest would run, report success, and quietly use less of the link than
+    the record says -- the gap this whole product exists to close.
+    """
+    devices: list[str] = []
+    gid_indexes: dict[str, int] = {}
+    for interface in interfaces:
+        address = host_network.interface_address(interface)
+        device = host_network.rdma_device(interface)
+        if address is None or device is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "rdma_interface_unusable",
+                    "message": (
+                        f"rdma interface {interface!r} has "
+                        f"{'no IPv4 address' if address is None else 'no RDMA device'} on this "
+                        f"node; the declared data path cannot be built"
+                    ),
+                    "detail": {"interface": interface, "address": address, "rdma_device": device},
+                },
+            )
+        gid_index = host_network.rdma_gid_index(device, address)
+        if gid_index is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": "rdma_gid_unresolved",
+                    "message": (
+                        f"no RoCE v2 GID on {device!r} matches {address}; the "
+                        f"collective transport would select one unaided"
+                    ),
+                    "detail": {"interface": interface, "rdma_device": device, "address": address},
+                },
+            )
+        devices.append(device)
+        gid_indexes[device] = gid_index
+
+    # The library takes a single GID index for every device it is given. If the devices'
+    # own indexes differ, no one value is right for all of them, and any choice
+    # sends one device's traffic out on a GID that is not its own address.
+    if len(set(gid_indexes.values())) != 1:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "rdma_gid_indexes_differ",
+                "message": (
+                    f"the declared RDMA devices resolve to different RoCE v2 GID indexes "
+                    f"({gid_indexes}); the collective library accepts one index for all of them"
+                ),
+                "detail": {"gid_indexes": gid_indexes},
+            },
+        )
+
+    environment.setdefault(_IB_DEVICE_VARIABLE, ",".join(devices))
+    environment.setdefault(_IB_GID_VARIABLE, str(next(iter(gid_indexes.values()))))
 
 
 # How long the head may take to bind its rendezvous listener. Generous because

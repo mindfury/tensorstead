@@ -222,6 +222,21 @@ class VLLMConfig(BaseModel):
     # Naming it here also puts *which link a deployment runs on* into the
     # record, rather than leaving it an accident of name resolution.
     distributed_interface: str | None = Field(default=None, min_length=1)
+    # Every interface whose RoCE device the collectives' *data path* may use,
+    # when that is more than ``distributed_interface`` alone.
+    #
+    # On a DGX Spark one QSFP port presents as two Linux interfaces, one per PCIe
+    # x4 function, each with its own RoCE device. Deriving the device from
+    # ``distributed_interface`` alone hands the collective library one of them. A two-node benchmark
+    # over both measured 24.18 GB/s all-reduce bus bandwidth (96.7% of 200 Gb/s), and the
+    # link cannot reach that through one function's x4 lanes.
+    #
+    # Declared rather than discovered. Which functions belong to the same cable is
+    # a fact about how a machine is wired, and two functions on one card can just
+    # as well lead to two different fabrics. Must include
+    # ``distributed_interface``, which still owns the bootstrap and the advertised
+    # address. Absent, behaviour is exactly as before: one device.
+    rdma_interfaces: list[str] | None = Field(default=None, min_length=1)
     # How vLLM executes across the group -- ``ray``, ``mp``,
     # ``external_launcher``, or whatever the deployed build offers.
     #
@@ -430,6 +445,22 @@ class VLLMConfig(BaseModel):
         ``distributed_interface``, where the choice is recorded, exported, and
         visible in `deployment show`.
         """
+        if self.rdma_interfaces is not None:
+            if not self.distributed_interface:
+                raise ValueError(
+                    "rdma_interfaces requires distributed_interface: the group still needs "
+                    "one interface for its bootstrap and its advertised address"
+                )
+            if any(not name for name in self.rdma_interfaces):
+                raise ValueError("rdma_interfaces may not contain an empty name")
+            if len(set(self.rdma_interfaces)) != len(self.rdma_interfaces):
+                raise ValueError("rdma_interfaces names an interface twice")
+            if self.distributed_interface not in self.rdma_interfaces:
+                raise ValueError(
+                    f"rdma_interfaces must include distributed_interface "
+                    f"({self.distributed_interface!r}): the bootstrap link and the data path "
+                    f"would otherwise be different wires, which nothing here has measured"
+                )
         if not self.distributed_interface:
             return self
         environment = self.host_config.get("environment") or {}
