@@ -7,6 +7,22 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-02
+
+### Added
+- **A vLLM group's data path can use every RoCE device on a port
+  (`rdma_interfaces`).** A DGX Spark QSFP port is two PCIe x4 functions, each
+  with its own RoCE device, and the agent derived `NCCL_IB_HCA` from
+  `distributed_interface` alone, so a TP=2 group used one of them. The new
+  optional list names every interface whose device the collectives may use. It
+  must include `distributed_interface`, which still owns the bootstrap and the
+  advertised address. The agent resolves each interface's own IPv4, RoCE device
+  and RoCE v2 GID, and refuses to start rather than narrow the data path:
+  `rdma_interface_unusable`, `rdma_gid_unresolved`, and `rdma_gid_indexes_differ`
+  (the collective library takes one GID index for every device). Absent, the
+  behaviour and the stored record are unchanged, and the free-form environment
+  override of `NCCL_IB_HCA` is still refused.
+
 ## [1.13.2] - 2026-11-17
 
 ### Fixed

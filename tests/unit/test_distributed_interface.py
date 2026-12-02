@@ -608,3 +608,173 @@ def test_the_rendered_argv_carries_each_flag_once() -> None:
     for flag in ("--headless", "--nnodes", "--node-rank", "--master-addr", "--master-port"):
         assert counts[flag] <= 1, f"{flag} rendered {counts[flag]} times: {argv}"
     assert "--block-size" in argv, "an ordinary passthrough must still be forwarded"
+
+
+# ----------------------------------------------- both functions of one port
+#
+# A DGX Spark's QSFP port is two PCIe x4 functions, each with its own RoCE device.
+# Deriving NCCL_IB_HCA from distributed_interface alone handed NCCL one of them.
+# nccl-tests across both measured 24.18 GB/s all_reduce bus bandwidth (96.7% of
+# 200 Gb/s). rdma_interfaces declares the wider data path in the record.
+
+_BOTH_HALVES = ["enP2p1s0f0np0", "enp1s0f0np0"]
+
+
+def test_rdma_interfaces_are_accepted_alongside_the_declared_interface() -> None:
+    config = VLLMAdapter().validate_config(
+        {
+            "tensor_parallel_size": 2,
+            "distributed_interface": "enP2p1s0f0np0",
+            "rdma_interfaces": _BOTH_HALVES,
+        }
+    )
+
+    assert config["rdma_interfaces"] == _BOTH_HALVES
+
+
+def test_rdma_interfaces_absent_leave_the_record_unchanged() -> None:
+    """Existing deployments must not grow a key they never declared."""
+    config = VLLMAdapter().validate_config(
+        {"tensor_parallel_size": 2, "distributed_interface": "enP2p1s0f0np0"}
+    )
+
+    assert "rdma_interfaces" not in config
+
+
+@pytest.mark.parametrize(
+    ("config", "fragment"),
+    [
+        ({"rdma_interfaces": _BOTH_HALVES}, "requires distributed_interface"),
+        (
+            {"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": ["enp1s0f0np0"]},
+            "must include distributed_interface",
+        ),
+        (
+            {
+                "distributed_interface": "enP2p1s0f0np0",
+                "rdma_interfaces": ["enP2p1s0f0np0", "enP2p1s0f0np0"],
+            },
+            "twice",
+        ),
+        ({"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": []}, "rdma_interfaces"),
+        (
+            {"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": ["enP2p1s0f0np0", ""]},
+            "empty",
+        ),
+    ],
+)
+def test_incoherent_rdma_interfaces_are_refused(config: dict[str, Any], fragment: str) -> None:
+    with pytest.raises(ValueError, match=fragment):
+        VLLMAdapter().validate_config({"tensor_parallel_size": 2, **config})
+
+
+def test_rdma_interfaces_do_not_reopen_the_environment_override() -> None:
+    """The record stays the one source: NCCL_IB_HCA in free-form env is still refused."""
+    with pytest.raises(ValueError, match="NCCL_IB_HCA"):
+        VLLMAdapter().validate_config(
+            {
+                "tensor_parallel_size": 2,
+                "distributed_interface": "enP2p1s0f0np0",
+                "rdma_interfaces": _BOTH_HALVES,
+                "host_config": {"environment": {"NCCL_IB_HCA": "rocep1s0f0,roceP2p1s0f0"}},
+            }
+        )
+
+
+def test_rdma_interfaces_never_reach_the_vllm_command_line() -> None:
+    """A transport fact for the agent, not a vLLM flag vLLM would reject."""
+    argv = _argv(
+        {
+            "tensor_parallel_size": 2,
+            "distributed_interface": "enP2p1s0f0np0",
+            "rdma_interfaces": _BOTH_HALVES,
+        },
+        _position(),
+    )
+
+    assert argv, "launch args were not built"
+    assert not any("rdma" in part or part in _BOTH_HALVES for part in argv)
+
+
+_HOST = {
+    "enP2p1s0f0np0": ("10.100.89.1", "roceP2p1s0f0", 3),
+    "enp1s0f0np0": ("10.100.88.1", "rocep1s0f0", 3),
+}
+
+
+def _fake_host(monkeypatch: pytest.MonkeyPatch, host: dict[str, tuple[Any, Any, Any]]) -> Any:
+    from tensorstead.agent.routes import deployments as route
+
+    by_device = {dev: (addr, gid) for addr, dev, gid in host.values() if dev}
+    monkeypatch.setattr(route.host_network, "interface_address", lambda i: host[i][0])
+    monkeypatch.setattr(route.host_network, "rdma_device", lambda i: host[i][1])
+
+    def gid(device: str, address: str) -> int | None:
+        expected_address, index = by_device[device]
+        # The GID must be resolved against the device's *own* link address.
+        return index if address == expected_address else None
+
+    monkeypatch.setattr(route.host_network, "rdma_gid_index", gid)
+    return route
+
+
+def test_every_declared_device_reaches_nccl(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tensorstead.ports.runtime_adapter import ContainerRequirements
+
+    route = _fake_host(monkeypatch, _HOST)
+    requirements = ContainerRequirements(environment={"VLLM_HOST_IP": "spark-alpha.internal"})
+
+    route._resolve_host_network(
+        requirements,
+        {"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": _BOTH_HALVES},
+    )
+
+    assert requirements.environment["NCCL_IB_HCA"] == "roceP2p1s0f0,rocep1s0f0"
+    assert requirements.environment["NCCL_IB_GID_INDEX"] == "3"
+    # The advertised address still comes from distributed_interface alone.
+    assert requirements.environment["VLLM_HOST_IP"] == "10.100.89.1"
+
+
+def test_each_device_is_resolved_against_its_own_address(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Resolving the second device against the bootstrap's address finds no GID."""
+    from tensorstead.ports.runtime_adapter import ContainerRequirements
+
+    route = _fake_host(monkeypatch, _HOST)
+    requirements = ContainerRequirements(environment={})
+
+    route._resolve_host_network(
+        requirements,
+        {"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": _BOTH_HALVES},
+    )
+
+    assert "rocep1s0f0" in requirements.environment["NCCL_IB_HCA"]
+
+
+@pytest.mark.parametrize(
+    ("host", "code"),
+    [
+        # The second function has no address: under the eth0 misnaming in
+        # project-x finding 111, Sync's netplan configured nothing on it.
+        ({**_HOST, "enp1s0f0np0": (None, "rocep1s0f0", 3)}, "rdma_interface_unusable"),
+        ({**_HOST, "enp1s0f0np0": ("10.100.88.1", None, None)}, "rdma_interface_unusable"),
+        ({**_HOST, "enp1s0f0np0": ("10.100.88.1", "rocep1s0f0", None)}, "rdma_gid_unresolved"),
+        ({**_HOST, "enp1s0f0np0": ("10.100.88.1", "rocep1s0f0", 5)}, "rdma_gid_indexes_differ"),
+    ],
+)
+def test_a_declared_device_that_cannot_be_used_fails_the_start(
+    monkeypatch: pytest.MonkeyPatch, host: dict[str, tuple[Any, Any, Any]], code: str
+) -> None:
+    """Refuse rather than narrow: starting on fewer devices would misstate the record."""
+    from fastapi import HTTPException
+
+    from tensorstead.ports.runtime_adapter import ContainerRequirements
+
+    route = _fake_host(monkeypatch, host)
+
+    with pytest.raises(HTTPException) as caught:
+        route._resolve_host_network(
+            ContainerRequirements(environment={}),
+            {"distributed_interface": "enP2p1s0f0np0", "rdma_interfaces": _BOTH_HALVES},
+        )
+
+    assert caught.value.detail["code"] == code
