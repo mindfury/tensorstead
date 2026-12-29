@@ -53,6 +53,7 @@ _STATUS_BY_CODE: dict[str, int] = {
     "node_reserved": 422,
     "invalid_agent_endpoint": 422,
     "credential_resolution_failed": 422,
+    "tensorfold_rank_secret_unavailable": 422,
     # Some nodes changed and others did not: the request could not be applied
     # consistently, which is a conflict with the state on the ground.
     "partial_failure": 409,

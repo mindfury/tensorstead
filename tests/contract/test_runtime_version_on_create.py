@@ -30,20 +30,23 @@ def _register(client: TestClient, name: str, endpoint: str) -> str:
     return str(resp.json()["id"])
 
 
-def _deployment(runtime_version: str) -> tuple[TestClient, Any, str]:
+def _deployment(runtime_version: str, *, two_nodes: bool = False) -> tuple[TestClient, Any, str]:
     app, _ = build_test_coordinator()
     app.state.runtime_adapters["tensorfold"] = TensorFoldAdapter()
     client = TestClient(app)
     node_client = app.state.node_client
-    node = _register(client, "spark-01", "https://10.0.0.11:8443")
-    node_client.agents[node] = FakeNodeAgent()
+    nodes = [_register(client, "spark-01", "https://10.0.0.11:8443")]
+    if two_nodes:
+        nodes.append(_register(client, "spark-02", "https://10.0.0.12:8443"))
+    for node in nodes:
+        node_client.agents[node] = FakeNodeAgent()
     resp = client.post(
         "/v1/models:acquire",
         json={
             "source_id": "huggingface",
             "source_model_id": "org/model",
             "revision": "e1f2a3b",
-            "nodes": [node],
+            "nodes": nodes,
         },
         headers=_AUTH,
     )
@@ -58,7 +61,7 @@ def _deployment(runtime_version: str) -> tuple[TestClient, Any, str]:
             "runtime_version": runtime_version,
             "image_reference": "local/tensorfold:1.5.0-cuda13.4-nccl2.32.3",
             "runtime_config": {"distributed_interface": "enP2p1s0f0np0"},
-            "participating_nodes": [node],
+            "participating_nodes": nodes,
             "endpoint": "10.0.0.11:8000",
         },
         headers=_AUTH,
@@ -99,3 +102,52 @@ def test_an_unparseable_label_is_sent_as_declared_not_replaced() -> None:
     assert client.post(f"/v1/deployments/{dep_id}:start", headers=_AUTH).status_code in (200, 202)
     sent = [payload.get("runtime_version") for _node, payload in node_client.create_payloads]
     assert sent == ["latest"] * len(sent) and sent, sent
+
+
+def test_restart_checks_live_contract_before_stopping() -> None:
+    client, node_client, dep_id = _deployment("1.3.3")
+    assert client.post(f"/v1/deployments/{dep_id}:start", headers=_AUTH).status_code == 202
+    agent = next(iter(node_client.agents.values()))
+    agent.contract_version = "1.15"
+    node_client.create_payloads.clear()
+
+    refused = client.post(f"/v1/deployments/{dep_id}:restart", headers=_AUTH)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["code"] == "operation_unsupported_by_agent"
+    assert not node_client.stops
+    assert not node_client.create_payloads
+
+
+def test_restart_checks_rank_key_before_stopping_the_group(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, node_client, dep_id = _deployment("1.4.1", two_nodes=True)
+    assert client.post(f"/v1/deployments/{dep_id}:start", headers=_AUTH).status_code == 202
+    changed = client.patch(
+        f"/v1/deployments/{dep_id}", json={"runtime_version": "1.5.0"}, headers=_AUTH
+    )
+    assert changed.status_code == 200, changed.text
+    node_client.create_payloads.clear()
+
+    refused = client.post(f"/v1/deployments/{dep_id}:restart", headers=_AUTH)
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["code"] == "tensorfold_rank_secret_unavailable"
+    assert not node_client.stops
+    assert not node_client.create_payloads
+
+    get_info = node_client.get_info
+    monkeypatch.setattr(
+        node_client,
+        "get_info",
+        lambda node: {**get_info(node), "tensorfold_rank_secret_ready": True},
+    )
+    restarted = client.post(f"/v1/deployments/{dep_id}:restart", headers=_AUTH)
+
+    assert restarted.status_code == 202, restarted.text
+    assert len(node_client.stops) == 2
+    assert [payload["runtime_version"] for _, payload in node_client.create_payloads] == [
+        "1.5.0",
+        "1.5.0",
+    ]

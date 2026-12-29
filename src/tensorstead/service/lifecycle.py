@@ -40,12 +40,21 @@ from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
+from tensorstead.adapters.runtimes.tensorfold import requires_rank_secret
+from tensorstead.contracts.version import (
+    CONTRACT_VERSION_MAJOR,
+    DEPLOYMENT_CREATE_RUNTIME_VERSION_MINIMUM,
+    parse,
+)
 from tensorstead.domain.errors import (
     AgentUnreachableError,
+    AgentVersionIncompatibleError,
     AlreadyInStateError,
     NotFoundError,
+    OperationUnsupportedByAgentError,
     PartialFailureError,
     ServedNameConflictError,
+    TensorFoldRankSecretUnavailableError,
 )
 from tensorstead.domain.models import Deployment, ImageRecord, Node, ReplicaState
 from tensorstead.domain.served_name import declared_served_name
@@ -134,7 +143,8 @@ class LifecycleService:
                 raise NotFoundError(
                     f"deployment {deployment.name!r} has no revision {deployment.current_revision}"
                 )
-            if deployment.desired_state == "running":
+            replacing = deployment.desired_state == "running"
+            if replacing:
                 absent = self._nodes_not_running(deployment, revision)
                 if not absent:
                     raise AlreadyInStateError(
@@ -142,11 +152,11 @@ class LifecycleService:
                         f"(observed on every node)",
                         detail={"deployment_id": deployment.id},
                     )
-                # Declared running, observed not: clear what is left of the
-                # dead instance (an exited container, a unit) so the start
-                # below creates one fresh, exactly as restart would.
-                self._stop_on_nodes(deployment)
             self._refuse_served_name_conflict(deployment, revision.runtime_config)
+            self._preflight_start(revision, replacing=replacing)
+            if replacing:
+                # Clear any exited containers and units before recreating them.
+                self._stop_on_nodes(deployment)
 
             # Drive the agent on every participating node, collecting per-node
             # outcomes. Raises before the save below if any node
@@ -238,13 +248,17 @@ class LifecycleService:
             # Checked before the stop: a refused restart must leave a running
             # deployment running, not stopped with nothing in its place.
             revision = self._repo.get_revision(deployment.id, deployment.current_revision)
-            if revision is not None:
-                self._refuse_served_name_conflict(deployment, revision.runtime_config)
+            if revision is None:
+                raise NotFoundError(
+                    f"deployment {deployment.name!r} has no revision {deployment.current_revision}"
+                )
+            self._refuse_served_name_conflict(deployment, revision.runtime_config)
+            self._preflight_start(revision, replacing=True)
             # If running, stop first. If already stopped, just start.
             if deployment.desired_state == "running":
                 self._stop_on_nodes(deployment)
             # Start on the current revision.
-            self._start_on_nodes(deployment)
+            self._materialize(revision)
             updated = replace(
                 deployment,
                 desired_state="running",
@@ -762,14 +776,46 @@ class LifecycleService:
             return []
         return [name for name, status in statuses.items() if status == "running"]
 
-    def _start_on_nodes(self, deployment: Deployment) -> None:
-        """Drive the agent to start the deployment on each participating node."""
-        revision = self._repo.get_revision(deployment.id, deployment.current_revision)
-        if revision is None:
-            raise NotFoundError(
-                f"deployment {deployment.name!r} has no revision {deployment.current_revision}"
-            )
-        self._materialize(revision)
+    def _preflight_start(self, revision: Any, *, replacing: bool) -> None:
+        needs_rank_secret = revision.runtime_type == "tensorfold" and requires_rank_secret(
+            revision.runtime_version, len(revision.participating_nodes)
+        )
+        if not replacing and not needs_rank_secret:
+            return
+        for node_id in revision.participating_nodes:
+            node = self._repo.get_node(node_id)
+            if node is None:
+                raise NotFoundError(f"no node with id {node_id!r}")
+            refuse_if_node_reserved(node)
+            try:
+                info = self._client.get_info(node)
+            except AgentCallError as exc:
+                raise AgentUnreachableError(
+                    f"node {node.name!r} agent unreachable: {exc.message}", node_id=node.id
+                ) from exc
+            version = info.get("contract_version")
+            try:
+                actual = parse(version) if isinstance(version, str) else (0, 0)
+            except ValueError:
+                actual = (0, 0)
+            if actual[0] != CONTRACT_VERSION_MAJOR:
+                raise AgentVersionIncompatibleError(
+                    f"node {node.name!r} reported incompatible agent contract {version!r}",
+                    node_id=node.id,
+                )
+            if actual < DEPLOYMENT_CREATE_RUNTIME_VERSION_MINIMUM:
+                raise OperationUnsupportedByAgentError(
+                    f"node {node.name!r} is on agent contract {version}; "
+                    "upgrade it to contract 1.16 or newer to start this deployment",
+                    node_id=node.id,
+                )
+            if needs_rank_secret and info.get("tensorfold_rank_secret_ready") is not True:
+                raise TensorFoldRankSecretUnavailableError(
+                    f"node {node.name!r} needs agent contract 1.17 or newer and a private "
+                    "TensorFold rank key shared with the other participating nodes. "
+                    "See the TensorFold build guide for provisioning.",
+                    node_id=node.id,
+                )
 
     def _materialize(self, revision: Any) -> None:
         """Create the revision's containers on every node: the one path that does.

@@ -165,6 +165,74 @@ def test_vllm_inference_key_comes_from_the_agent_environment(
     )
 
 
+@pytest.mark.parametrize(
+    ("version", "node_count", "key_mode", "expected"),
+    [
+        ("1.5.0", 2, None, 422),
+        ("1.5.0", 2, 0o644, 422),
+        ("1.5.0", 2, 0o600, 200),
+        ("1.5.0", 1, None, 200),
+        ("1.4.1", 2, None, 200),
+    ],
+)
+def test_tensorfold_rank_key_is_supplied_only_to_groups_that_need_it(
+    client: TestClient,
+    model_path: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    version: str,
+    node_count: int,
+    key_mode: int | None,
+    expected: int,
+) -> None:
+    rank_key = tmp_path / "rank.key"
+    monkeypatch.setenv("TENSORSTEAD_TENSORFOLD_RANK_SECRET_FILE", str(rank_key))
+    if key_mode is not None:
+        rank_key.write_bytes(b"test key" * 4)
+        rank_key.chmod(key_mode)
+
+    info = client.get("/agent/v1/info", headers=_AUTH).json()
+    assert info["tensorfold_rank_secret_ready"] is (key_mode == 0o600)
+    assert str(rank_key) not in str(info)
+
+    deployment_id = "01J00000000000000000000001"
+    response = client.post(
+        "/agent/v1/deployments",
+        json={
+            "deployment_id": deployment_id,
+            "revision": 1,
+            "runtime_type": "tensorfold",
+            "runtime_version": version,
+            "image_reference": "local/tensorfold:test",
+            "model_path": model_path,
+            "endpoint": "10.0.0.11:8000",
+            "node_position": {
+                "node_index": 1 if node_count == 2 else 0,
+                "node_count": node_count,
+                "self_address": "10.0.0.12",
+                "peer_addresses": ["10.0.0.11", "10.0.0.12"],
+            },
+        },
+        headers=_AUTH,
+    )
+    assert response.status_code == expected, response.text
+    engine = cast(FastAPI, client.app).state.container_engine
+    if expected == 422:
+        assert response.json()["detail"]["code"] == "tensorfold_rank_secret_unavailable"
+        assert not engine.containers
+        return
+    container = engine.containers[f"tensorstead-{deployment_id}"]
+    if key_mode == 0o600:
+        target = "/run/tensorstead/tensorfold-rank.key"
+        assert container.environment["TF_RANK_SECRET_FILE"] == target
+        assert container.requirements.managed_file_mounts == {str(rank_key): target}
+        assert "--rank-secret" not in container.command_args
+        assert container.command_args[-4:] == ["--tp", "2", "--rank", "1"]
+    else:
+        assert "TF_RANK_SECRET_FILE" not in (container.environment or {})
+        assert not container.requirements.managed_file_mounts
+
+
 def test_stop_removes_the_container_name_for_a_later_restart(
     client: TestClient, model_path: str
 ) -> None:

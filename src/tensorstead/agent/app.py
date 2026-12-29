@@ -500,6 +500,8 @@ def build_agent_app(
     @app.get("/agent/v1/info", response_model=AgentInfoResponse)
     async def info() -> AgentInfoResponse:
         """Return the agent's identity and platform facts."""
+        from tensorstead.agent.tensorfold_rank_secret import configured_file
+
         return AgentInfoResponse(
             contract_version=CONTRACT_VERSION,
             agent_version=AGENT_VERSION,
@@ -510,6 +512,7 @@ def build_agent_app(
             platform_facts=facts,
             service_manager="systemd",
             container_engine=ContainerEngineInfo(name="docker", version="unknown"),
+            tensorfold_rank_secret_ready=configured_file() is not None,
         )
 
     # ---- Phase 3 seams on app.state (injectable for tests) ----

@@ -1179,6 +1179,11 @@ class DockerEngine:
         for extra in extra_model_paths or ():
             if extra != model_path:
                 create_args["volumes"][extra] = {"bind": extra, "mode": "ro"}
+        if requirements is not None and requirements.managed_file_mounts:
+            create_args["mounts"] = [
+                docker.types.Mount(target=target, source=source, type="bind", read_only=True)
+                for source, target in requirements.managed_file_mounts.items()
+            ]
         if entrypoint is not None:
             create_args["entrypoint"] = entrypoint
         if labels:

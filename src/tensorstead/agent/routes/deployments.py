@@ -30,10 +30,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict
 
 from tensorstead.adapters.runtimes.option_policy import is_approvable
-from tensorstead.agent import cache_store, host_network
+from tensorstead.adapters.runtimes.tensorfold import requires_rank_secret
+from tensorstead.agent import cache_store, host_network, tensorfold_rank_secret
 from tensorstead.agent.app import require_management
 from tensorstead.agent.local_images import resolve_local
 from tensorstead.domain.approvals import fingerprint, normalize_option
+from tensorstead.domain.errors import TensorFoldRankSecretUnavailableError
 from tensorstead.domain.identity import is_valid_ulid
 
 router = APIRouter(prefix="/agent/v1", tags=["deployments"])
@@ -410,6 +412,25 @@ def create_deployment(
     requirements = _container_requirements(
         runtime_adapter, validated_config, position, runtime_version=payload.runtime_version
     )
+    if (
+        payload.runtime_type == "tensorfold"
+        and position is not None
+        and requires_rank_secret(payload.runtime_version, position.node_count)
+    ):
+        rank_key = tensorfold_rank_secret.configured_file()
+        if rank_key is None:
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "code": TensorFoldRankSecretUnavailableError.code,
+                    "message": tensorfold_rank_secret.ERROR_MESSAGE,
+                },
+            )
+        requirements.managed_file_mounts[str(rank_key)] = tensorfold_rank_secret.CONTAINER_PATH
+        runtime_environment = {
+            **(runtime_environment or {}),
+            tensorfold_rank_secret.CONTAINER_SETTING: tensorfold_rank_secret.CONTAINER_PATH,
+        }
     _resolve_host_network(requirements, validated_config)
     cache_path = None
     if requirements is not None and getattr(requirements, "cache_at", None):
