@@ -142,7 +142,19 @@ CONTRACT_VERSION_MAJOR = 1
 # coordinator must not delete a record on the strength of a call the agent
 # never performed. Every other operation is unchanged and works against an
 # agent of any version.
-CONTRACT_VERSION_MINOR = 15
+# 1.16 adds DeploymentCreateRequest.runtime_version on the agent hop.
+# Same shape as restore_on_boot at 1.13: it travels coordinator -> agent into
+# an `extra="forbid"` model, so an agent below 1.16 refuses the create rather
+# than ignoring the field.
+#
+# That refusal is the right one. An agent that dropped the field would launch
+# TensorFold 1.4+ with the position variables that release refuses, or a
+# pre-1.4 release with flags it does not know -- a container that exits for a
+# reason no record explains. The field is sent on every create because every
+# revision has a runtime_version, so this is the restore_on_boot shape rather
+# than the file_selector shape: an agent must be upgraded before it starts
+# anything new.
+CONTRACT_VERSION_MINOR = 16
 
 # The contract version this build speaks and reports in-band on every response.
 CONTRACT_VERSION = f"{CONTRACT_VERSION_MAJOR}.{CONTRACT_VERSION_MINOR}"

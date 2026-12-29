@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import re
 import socket
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal, TypeGuard
@@ -82,6 +83,30 @@ _POSITION_VARIABLES = (
 _RENDEZVOUS_VARIABLE = "NCCL_COMM_ID"
 _INTERFACE_VARIABLE = "NCCL_SOCKET_IFNAME"
 
+# TensorFold placed ranks by those variables up to 1.3.4. 1.3.5 added `--tp`
+# and `--rank` and made the variables warn; 1.4.0 refuses them outright
+# ("TF_GLM_WORLD was replaced by --tp in 1.4.0; launch with --tp"). The
+# revision's declared runtime_version label is the only version fact the
+# adapter has, so that label picks the form. An absent or unparseable label
+# keeps the environment form, which is what every deployment recorded before
+# this change gets -- and a >=1.4 image labelled otherwise fails loudly in the
+# runtime rather than being guessed at here.
+_POSITION_FLAGS_SINCE = (1, 4)
+_VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)")
+
+
+def _placed_by_argv(runtime_version: str | None) -> bool:
+    """Whether this declared TensorFold release takes ``--tp``/``--rank``.
+
+    Compared as two integers, not strings: ``1.4.0`` < ``1.4.10`` must hold,
+    and lexically it does not.
+    """
+    match = _VERSION.match(runtime_version or "")
+    if match is None:
+        return False
+    return (int(match.group(1)), int(match.group(2))) >= _POSITION_FLAGS_SINCE
+
+
 # TensorFold's groups are qualified for two GB10s; more is not covered.
 _MAX_NODES = 2
 
@@ -99,6 +124,13 @@ _FORBIDDEN_EXTRA_ARGS: dict[str, str] = {
     # Server-run web research: outbound requests from the node on a client's
     # behalf, which no deployment field records.
     "cortheon": "makes the server issue outbound web requests on a client's behalf",
+    # Placement is per rank. extra_args is one list for every rank, so a value
+    # here would either name the same rank twice or name one that does not exist.
+    "tp": "a rank's world size comes from the deployment's participating nodes",
+    "rank": "a rank's index comes from the node's position in participating_nodes",
+    "master": "the rendezvous address comes from the peer addresses, not from config",
+    "master-port": "the rendezvous port is the adapter's own",
+    "rank-secret": "names a host file the deployment record does not describe",
 }
 
 _ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
@@ -260,6 +292,8 @@ class TensorFoldAdapter:
         self,
         config: dict[str, Any],
         position: NodePosition | None = None,
+        *,
+        runtime_version: str | None = None,
     ) -> ContainerRequirements:
         """One process; two nodes add collectives over RDMA, as vLLM's group does.
 
@@ -269,8 +303,11 @@ class TensorFoldAdapter:
 
         Two nodes: host networking (the collective bootstrap and TensorFold's own
         line), ``/dev/infiniband`` with ``IPC_LOCK`` and unlimited ``memlock``
-        so RDMA can pin memory, and the rank variables. Rank 1 serves no API:
-        it computes rank 0's expert shares, so it is not probed for inference.
+        so RDMA can pin memory, and the rank variables on releases before 1.4
+        (from 1.4 the rank travels as ``--tp``/``--rank`` argv in
+        ``build_launch_args``, and those variables are refused). Rank 1 serves no
+        API: it computes rank 0's expert shares, so it is not probed for
+        inference.
         """
         validated = _config(config)
         environment = {"TENSORFOLD_NO_UPDATE_CHECK": "1"}
@@ -280,9 +317,10 @@ class TensorFoldAdapter:
                 api_port=_DEFAULT_PORT, environment=environment, model_references=references
             )
         head = position.peer_addresses[0] if position.peer_addresses else position.self_address
-        for index_variable, count_variable in _POSITION_VARIABLES:
-            environment[index_variable] = str(position.node_index)
-            environment[count_variable] = str(position.node_count)
+        if not _placed_by_argv(runtime_version):
+            for index_variable, count_variable in _POSITION_VARIABLES:
+                environment[index_variable] = str(position.node_index)
+                environment[count_variable] = str(position.node_count)
         environment[_RENDEZVOUS_VARIABLE] = f"{_ipv4(head)}:{_RENDEZVOUS_PORT}"
         if validated.distributed_interface:
             environment[_INTERFACE_VARIABLE] = validated.distributed_interface
@@ -377,6 +415,7 @@ class TensorFoldAdapter:
         model_path: str,
         position: NodePosition | None = None,
         endpoint_port: int | None = None,
+        runtime_version: str | None = None,
     ) -> list[str]:
         validated = _config(config)
         args = [model_path]
@@ -420,6 +459,11 @@ class TensorFoldAdapter:
             args += ["--vision"]
         if validated.precision is not None:
             args += ["--precision", validated.precision]
+        if _spans_nodes(position) and _placed_by_argv(runtime_version):
+            # 1.4.0+ refuses the position variables, so each rank is told where
+            # it sits here -- the rank 1 argv differs from the rank 0 argv, which
+            # is why this cannot live in extra_args.
+            args += ["--tp", str(position.node_count), "--rank", str(position.node_index)]
         for key, value in validated.extra_args.items():
             flag = normalize_flag(key)
             if isinstance(value, bool):

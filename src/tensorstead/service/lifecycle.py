@@ -551,7 +551,11 @@ class LifecycleService:
             peer_addresses=[],
         )
         try:
-            requirements = adapter.container_requirements(dict(revision.runtime_config), position)
+            requirements = adapter.container_requirements(
+                dict(revision.runtime_config),
+                position,
+                runtime_version=getattr(revision, "runtime_version", None),
+            )
         except Exception:
             # An adapter that cannot describe its requirements must not be able
             # to block a start. Staging is a refinement; its absence is the
@@ -583,6 +587,12 @@ class LifecycleService:
             "revision": revision.revision,
             "runtime_type": revision.runtime_type,
             "image_reference": revision.image_reference,
+            # The revision's declared version label: an adapter whose runtime
+            # changed how it places ranks between its own releases chooses the
+            # form from this (TensorFold 1.4.0+ refuses its position variables
+            # and takes --tp/--rank). Sent on every create, like restore_on_boot,
+            # so the node never has to infer it.
+            "runtime_version": getattr(revision, "runtime_version", None),
             "runtime_config": revision.runtime_config,
             "model_path": replica.local_path,
             "endpoint": revision.endpoint,

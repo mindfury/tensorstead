@@ -113,7 +113,22 @@ def test_extra_args_follow_and_a_false_switch_is_left_off(tmp_path: Path) -> Non
 
 @pytest.mark.parametrize(
     "key",
-    ["model", "host", "port", "name", "api-key", "api-key-file", "drafter", "speed-up", "cortheon"],
+    [
+        "model",
+        "host",
+        "port",
+        "name",
+        "api-key",
+        "api-key-file",
+        "drafter",
+        "speed-up",
+        "cortheon",
+        "tp",
+        "rank",
+        "master",
+        "master-port",
+        "rank-secret",
+    ],
 )
 def test_product_owned_and_unrecorded_effects_are_refused_in_extra_args(key: str) -> None:
     with pytest.raises(ValueError, match=key):
@@ -242,6 +257,82 @@ def test_rank_0_serves_on_the_deployment_port_and_rank_1_serves_nothing(tmp_path
     for serving_flag in ("--host", "--port", "--name"):
         assert serving_flag not in worker
     assert _after(worker, "--context") == "16384", "model-shaping options reach both ranks"
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_tensorfold_1_4_places_its_ranks_by_argv_and_sets_no_position_variable(
+    tmp_path: Path, index: int
+) -> None:
+    """1.4.0 refuses TF_GLM_WORLD/TF_GLM_RANK: "replaced by --tp in 1.4.0"."""
+    config = {"distributed_interface": "enP2p1s0f0np0"}
+    position = _position(index)
+    requirements = _A.container_requirements(config, position, runtime_version="1.5.0")
+    env = requirements.environment
+    assert not [k for k in env if k.startswith(("TF_GLM_", "TF_NEMOTRON_"))]
+    assert env["NCCL_COMM_ID"] == "10.100.89.1:29741", "rendezvous is still the collective's"
+    assert env["NCCL_SOCKET_IFNAME"] == "enP2p1s0f0np0"
+    args = _A.build_launch_args(
+        config,
+        model_path=str(_model(tmp_path / "m")),
+        position=position,
+        endpoint_port=8150,
+        runtime_version="1.5.0",
+    )
+    assert _after(args, "--tp") == "2"
+    assert _after(args, "--rank") == str(index)
+
+
+def test_before_1_4_the_environment_placement_is_unchanged(tmp_path: Path) -> None:
+    config = {"distributed_interface": "enP2p1s0f0np0"}
+    position = _position(1)
+    env = _A.container_requirements(config, position, runtime_version="1.3.3").environment
+    assert env["TF_GLM_RANK"] == "1" and env["TF_GLM_WORLD"] == "2"
+    args = _A.build_launch_args(
+        config,
+        model_path=str(_model(tmp_path / "m")),
+        position=position,
+        endpoint_port=8150,
+        runtime_version="1.3.3",
+    )
+    assert "--tp" not in args and "--rank" not in args
+
+
+@pytest.mark.parametrize(
+    ("runtime_version", "by_argv"),
+    [
+        ("1.4.0", True),
+        ("1.4.10", True),
+        ("1.5.0", True),
+        ("v1.4.0", True),
+        ("2.0.0", True),
+        ("1.3.3", False),
+        ("1.3.5", False),
+        ("latest", False),
+        (None, False),
+    ],
+)
+def test_the_declared_version_label_decides_the_form(
+    tmp_path: Path, runtime_version: str | None, by_argv: bool
+) -> None:
+    """``1.4.10`` >= ``1.4.0`` must hold; lexically it does not.
+
+    An absent or unparseable label keeps the environment form, which is what
+    every revision recorded before the label was read gets.
+    """
+    args = _A.build_launch_args(
+        {"distributed_interface": "x"},
+        model_path=str(_model(tmp_path / "m")),
+        position=_position(0),
+        endpoint_port=8150,
+        runtime_version=runtime_version,
+    )
+    assert ("--tp" in args) is by_argv
+    assert ("--rank" in args) is by_argv
+
+
+def test_a_single_node_gets_no_rank_flags_whatever_its_version(tmp_path: Path) -> None:
+    args = _A.build_launch_args({}, model_path=str(_model(tmp_path / "m")), runtime_version="1.5.0")
+    assert "--tp" not in args and "--rank" not in args
 
 
 # --- schema probe ----------------------------------------------------------------
