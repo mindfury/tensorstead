@@ -7,6 +7,8 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+## [1.15.1] - 2026-12-29
+
 ### Fixed
 - Cross-host TensorFold 1.4.2 and newer can use a shared rank key provisioned on
   each agent. Start checks key availability, and restart checks live agent
