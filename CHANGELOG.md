@@ -7,6 +7,8 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-28
+
 ### Added
 - **TensorFold 1.4+ groups are placed by `--tp`/`--rank` argv.** TensorFold
   1.3.5 added the flags and 1.4.0 refuses the `TF_GLM_RANK`/`TF_GLM_WORLD` and
@@ -23,6 +25,12 @@ is versioned separately (`stead status` reports both).
     unparseable label, it emits exactly what it emitted before.
   - `tp`, `rank`, `master`, `master-port` and `rank-secret` are refused in
     `extra_args`: one list cannot place two ranks.
+
+### Security
+- Dependency updates (#81, #82, #83, #84): `ansible-core` 2.21.7,
+  `ansible-lint` 26.11.1, `filelock` 4.3.0, `httpx` 0.29.0,
+  `huggingface-hub` 2.5.0, `typer` 0.29.3, `types-pyyaml` 6.0.12.20261122,
+  and `astral-sh/setup-uv` 10.4.1.
 
 ## [1.14.0] - 2026-12-02
 
