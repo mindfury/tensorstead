@@ -7,6 +7,8 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+## [1.15.2] - 2026-12-29
+
 ### Added
 - TensorFold deployments can opt into an MTP confidence floor and the
   experimental GLM-5.3-Flash CUDA TP=2 draft-chain path through `runtime_config`.
