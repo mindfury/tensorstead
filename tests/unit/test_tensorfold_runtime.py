@@ -1,9 +1,7 @@
 """The TensorFold adapter.
 
-Each test pins a fact read from ``tensorfold-native`` 1.1.1 itself (``serve
---help``, ``capabilities --json``) or measured on the estate's GB10s, so a
-TensorFold change that invalidates one fails here by name rather than as a
-container that exits.
+These tests pin the launch behavior documented by TensorFold, read from its
+binary or source, and measured on the estate's GB10s.
 """
 
 from __future__ import annotations
@@ -101,6 +99,29 @@ def test_modelled_options_render_as_tensorfold_spells_them(tmp_path: Path) -> No
     assert _after(args, "--precision") == "checkpoint"
 
 
+@pytest.mark.parametrize("confidence", [0, 0.5, 1])
+@pytest.mark.parametrize("chain", [False, True])
+def test_mtp_tuning_survives_config_validation(confidence: float, chain: bool) -> None:
+    config = _A.validate_config({"mtp_confidence": confidence, "glm_mtp_chain": chain})
+    assert config == {"mtp_confidence": confidence, "glm_mtp_chain": chain}
+    args = _A.build_launch_args(config, model_path="/model")
+    assert _after(args, "--mtp-confidence") == str(float(confidence))
+    env = _A.container_requirements(config).environment
+    assert env["TF_GLM_MTP_CHAIN"] == ("1" if chain else "0")
+
+
+@pytest.mark.parametrize("confidence", [-0.1, 1.1, float("nan"), float("inf"), "0.5", True])
+def test_mtp_confidence_requires_a_finite_probability(confidence: object) -> None:
+    with pytest.raises(ValueError, match="mtp_confidence"):
+        _A.validate_config({"mtp_confidence": confidence})
+
+
+@pytest.mark.parametrize("chain", [1, "true", "false"])
+def test_glm_mtp_chain_requires_a_boolean(chain: object) -> None:
+    with pytest.raises(ValueError, match="glm_mtp_chain"):
+        _A.validate_config({"glm_mtp_chain": chain})
+
+
 def test_extra_args_follow_and_a_false_switch_is_left_off(tmp_path: Path) -> None:
     config = _A.validate_config(
         {"extra_args": {"metrics-open": True, "dashboard": False, "top-k": 20}}
@@ -128,11 +149,19 @@ def test_extra_args_follow_and_a_false_switch_is_left_off(tmp_path: Path) -> Non
         "master",
         "master-port",
         "rank-secret",
+        "mtp-confidence",
+        "glm-mtp-chain",
     ],
 )
 def test_product_owned_and_unrecorded_effects_are_refused_in_extra_args(key: str) -> None:
     with pytest.raises(ValueError, match=key):
         _A.validate_config({"extra_args": {key: "x"}})
+
+
+@pytest.mark.parametrize("flag", ["--mtp_confidence", "TF_GLM_MTP_CHAIN", "--tf-glm-mtp-chain"])
+def test_mtp_tuning_aliases_are_refused_in_extra_args(flag: str) -> None:
+    with pytest.raises(ValueError, match="extra_args may not set"):
+        _A.validate_config({"extra_args": {flag: 1}})
 
 
 def test_an_unknown_key_names_the_accepted_ones() -> None:
@@ -333,6 +362,12 @@ def test_the_declared_version_label_decides_the_form(
 def test_a_single_node_gets_no_rank_flags_whatever_its_version(tmp_path: Path) -> None:
     args = _A.build_launch_args({}, model_path=str(_model(tmp_path / "m")), runtime_version="1.5.0")
     assert "--tp" not in args and "--rank" not in args
+    assert "--mtp-confidence" not in args
+
+
+def test_unset_mtp_settings_are_absent_from_validated_config() -> None:
+    assert _A.validate_config({}) == {}
+    assert _A.validate_config({"mtp_confidence": None, "glm_mtp_chain": None}) == {}
 
 
 # --- schema probe ----------------------------------------------------------------

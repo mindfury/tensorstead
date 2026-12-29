@@ -60,7 +60,7 @@ the runtime itself at start.
 | `llamacpp` | `model_file`, `mmproj_file`, `n_gpu_layers`, `ctx_size`, `threads`, `batch_size`, `parallel`, `flash_attn`, `draft_model`, `draft_model_file`, `extra_args` |
 | `trtllm` | `tp_size`, `pp_size`, `ep_size`, `max_batch_size`, `max_num_tokens`, `max_seq_len`, `kv_cache_free_gpu_memory_fraction`, `kv_cache_dtype`, `enable_chunked_prefill`, `reasoning_parser`, `tool_parser`, `served_model_name`, `chat_template`, `trust_remote_code`*, `extra_args` |
 | `exllama` | `served_model_name` or `model_subdir` (not both), `max_seq_len`, `cache_size`, `cache_mode`, `chunk_size`. EXL3 models only; EXL2 and GPTQ are refused |
-| `tensorfold` | `served_model_name`, `context`, `parallel`, `max_tokens`, `thinking`, `reasoning_effort`, `drafts`, `mtp_drafts`, `drafter`, `kv_cache`, `prompt_cache_gib`, `vision`, `precision`, `distributed_interface`, `extra_args` |
+| `tensorfold` | `served_model_name`, `context`, `parallel`, `max_tokens`, `thinking`, `reasoning_effort`, `drafts`, `mtp_drafts`, `mtp_confidence`, `glm_mtp_chain`, `drafter`, `kv_cache`, `prompt_cache_gib`, `vision`, `precision`, `distributed_interface`, `extra_args` |
 
 \* Requires a code approval (SOP-10).
 
@@ -91,6 +91,55 @@ are refused with `runtime_not_distributed`.
   `distributed_executor_backend`) to match the group.
 - TensorFold two-node groups need the identical checkpoint on both nodes. Rank
   1 serves no API.
+
+### TensorFold GLM-5.3-Flash draft tuning
+
+For TensorFold 1.5.0 on two GB10 nodes, start with `parallel: 1` and opt in
+with `--config '{"mtp_confidence": 0.5}'`. Tensorstead sends the number as
+`--mtp-confidence` to both ranks. It accepts a probability from 0 to 1.
+GLM-5.3-Flash on CUDA sets the MTP depth itself, so omit `mtp_drafts` and
+use the checkpoint's built-in MTP head with drafts enabled.
+
+`--config '{"glm_mtp_chain": true}'` sets `TF_GLM_MTP_CHAIN=1` on both ranks.
+It enables an experimental device-side path for greedy MTP at TP=2.
+Set `glm_mtp_chain: false` to send `0` explicitly. Omitting either field
+keeps the runtime's default for that setting. Set these fields directly in
+runtime config, including when moving an existing confidence flag out of
+`extra_args`. See the [TensorFold CUDA recipe](https://github.com/ashhart/TensorFold/blob/v1.5.0/docs/recipes/glm-5.3-flash-cuda.md#window-prices).
+
+Upstream measured 16–28% faster single-stream greedy decode with a 0.5 floor
+after changing its depth policy. The issue also reports a 3.7% slowdown with
+four concurrent greedy code streams. Benchmark on your workload before
+enabling the floor for concurrent serving. See the [upstream measurements](https://github.com/ashhart/TensorFold/pull/2864#issuecomment-6790552255)
+and [issue #89](https://github.com/mindfury/tensorstead/issues/89).
+
+For an A/B check, use the same TensorFold image, checkpoint, settings, and
+fixed code and prose prompts on rank 0. Run the streaming benchmark once
+with both fields omitted, then again with `mtp_confidence: 0.5`. Test the
+chain switch separately to measure its effect. From a TensorFold v1.5.0
+checkout, run this for each configuration, with `PROFILE` set to `baseline`
+or `confidence` and the inference key supplied through the environment.
+
+```sh
+python3 tools/bench_openai.py "$HEAD_URL" "$SERVED_MODEL" \
+  --tokens 384 --reps 3 --temperatures 0 --api-key-env INFERENCE_API_KEY \
+  --output "$PROFILE.json"
+```
+
+Require all fixed-prompt replies to complete and match before comparing
+`decode_tps_median` for each prompt. The check below compares output
+hashes and the token hashes when the server supplies them.
+
+```sh
+jq -e -s '
+  def replies: map({prompt, temperature, thinking,
+    evidence: [.evidence[] | {tokens, output_sha256, token_sha256}]});
+  all(.[]; length == 2 and all(.[];
+    (.decode_tps_all | length == 3) and (.evidence | length == 3) and
+    all(.evidence[]; .complete and (.output_sha256 != null)))) and
+  ((.[0] | replies) == (.[1] | replies))
+' baseline.json confidence.json
+```
 
 ## Step 2: Start the deployment (host-changing)
 
