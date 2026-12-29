@@ -434,7 +434,11 @@ class RuntimeAdapter(Protocol):
         """
 
     def container_requirements(
-        self, config: dict[str, Any], position: NodePosition | None = None
+        self,
+        config: dict[str, Any],
+        position: NodePosition | None = None,
+        *,
+        runtime_version: str | None = None,
     ) -> ContainerRequirements:
         """What this runtime needs from its container, given its config.
 
@@ -442,6 +446,13 @@ class RuntimeAdapter(Protocol):
         a single-GPU deployment needs far less shared memory than a
         tensor-parallel one, and reserving the larger amount unconditionally
         would tax every deployment for a capability most do not use.
+
+        ``runtime_version`` is the revision's declared version label for this
+        runtime -- the only version fact a deployment records. An adapter whose
+        runtime changed how a rank is placed or a limit is granted between its
+        own releases reads it here rather than guessing from an image tag.
+        ``None`` means the revision declares none, and the adapter keeps the
+        behaviour it had before this parameter existed.
 
         An adapter with no such needs returns the default, and the container is
         created exactly as it was before this existed.
@@ -508,6 +519,7 @@ class RuntimeAdapter(Protocol):
         model_path: str,
         position: NodePosition | None = None,
         endpoint_port: int | None = None,
+        runtime_version: str | None = None,
     ) -> list[str]:
         """Produce the container/command arguments for this runtime.
 
@@ -515,6 +527,11 @@ class RuntimeAdapter(Protocol):
         An adapter that does not distribute ignores it; one that does derives
         its rank and rendezvous facts from it rather than reading them out of
         configuration.
+
+        ``runtime_version`` is the revision's declared version label, for an
+        adapter whose runtime spells the same launch fact differently across its
+        releases (TensorFold < 1.4 ranks by environment variables, 1.4+ by
+        ``--tp``/``--rank``). ``None`` keeps the pre-existing form.
 
         ``endpoint_port`` is the port the deployment declared. It is supplied
         because a bind is not always a publish: with a published port map the

@@ -7,6 +7,23 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+### Added
+- **TensorFold 1.4+ groups are placed by `--tp`/`--rank` argv.** TensorFold
+  1.3.5 added the flags and 1.4.0 refuses the `TF_GLM_RANK`/`TF_GLM_WORLD` and
+  `TF_NEMOTRON_*` variables outright ("TF_GLM_WORLD was replaced by --tp in
+  1.4.0"). The adapter emitted only the variables, so any >=1.4 image exited
+  at start while the deployment read healthy-loading. Adapters now receive the
+  revision's declared `runtime_version`:
+  - `DeploymentCreateRequest.runtime_version` on the agent hop (contract
+    1.16, the `restore_on_boot` shape: sent on every create, so an older agent
+    refuses rather than dropping it).
+  - `container_requirements` and `build_launch_args` take an optional
+    `runtime_version`. The TensorFold adapter uses `--tp N --rank R` and omits
+    the position variables from 1.4.0; before 1.4, and for an absent or
+    unparseable label, it emits exactly what it emitted before.
+  - `tp`, `rank`, `master`, `master-port` and `rank-secret` are refused in
+    `extra_args`: one list cannot place two ranks.
+
 ## [1.14.0] - 2026-12-02
 
 ### Added

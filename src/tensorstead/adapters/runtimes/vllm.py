@@ -679,7 +679,11 @@ class VLLMAdapter:
         return notes
 
     def container_requirements(
-        self, config: dict[str, Any], position: NodePosition | None = None
+        self,
+        config: dict[str, Any],
+        position: NodePosition | None = None,
+        *,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> ContainerRequirements:
         """vLLM's container-level needs, which are not expressible as flags.
 
@@ -977,6 +981,7 @@ class VLLMAdapter:
         model_path: str,
         position: NodePosition | None = None,
         endpoint_port: int | None = None,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> list[str]:
         validated = VLLMConfig.model_validate(config, context=validated_context())
         args = ["--model", model_path]

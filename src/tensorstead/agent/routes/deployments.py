@@ -67,6 +67,13 @@ class DeploymentCreateRequest(BaseModel):
     revision: int
     runtime_type: str
     image_reference: str
+    # The revision's declared version label for this runtime ("1.5.0"). Carried
+    # because a runtime can spell the same launch facts differently across its
+    # own releases -- TensorFold before 1.4 names its ranks by environment
+    # variables and 1.4+ by --tp/--rank argv, refusing the variables -- and the
+    # adapter used to have no version fact to choose between them. Optional,
+    # so a payload from a coordinator that predates it keeps the old form.
+    runtime_version: str | None = None
     runtime_config: dict = {}
     model_path: str
     endpoint: str
@@ -383,6 +390,7 @@ def create_deployment(
         model_path=model_path,
         position=position,
         endpoint_port=_endpoint_port(payload.endpoint),
+        runtime_version=payload.runtime_version,
     )
     # The credential is supplied by the root-only agent environment, never by
     # deployment configuration, so it cannot reach the coordinator's store or
@@ -399,7 +407,9 @@ def create_deployment(
         node_default=os.environ.get("TENSORSTEAD_INFERENCE_API_KEY"),
     )
 
-    requirements = _container_requirements(runtime_adapter, validated_config, position)
+    requirements = _container_requirements(
+        runtime_adapter, validated_config, position, runtime_version=payload.runtime_version
+    )
     _resolve_host_network(requirements, validated_config)
     cache_path = None
     if requirements is not None and getattr(requirements, "cache_at", None):
@@ -810,7 +820,13 @@ def _node_position(raw: dict[str, Any] | None) -> Any:
         return None
 
 
-def _container_requirements(adapter: Any, config: dict[str, Any], position: Any = None) -> Any:
+def _container_requirements(
+    adapter: Any,
+    config: dict[str, Any],
+    position: Any = None,
+    *,
+    runtime_version: str | None = None,
+) -> Any:
     """The adapter's declared container needs, or None if it declares none.
 
     Checked rather than assumed so an adapter written earlier -- or one
@@ -820,7 +836,11 @@ def _container_requirements(adapter: Any, config: dict[str, Any], position: Any 
     declare = getattr(adapter, "container_requirements", None)
     if declare is None:
         return None
-    return declare(config, position)
+    if runtime_version is None:
+        # An adapter written before runtime_version was a parameter does not
+        # take it; with nothing to tell it, asking would only be noise.
+        return declare(config, position)
+    return declare(config, position, runtime_version=runtime_version)
 
 
 def _resolve_image(engine: Any, reference: str) -> tuple[str, str]:

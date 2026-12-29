@@ -273,6 +273,8 @@ class TRTLLMAdapter:
         self,
         config: dict[str, Any],
         position: object | None = None,  # noqa: ARG002
+        *,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> ContainerRequirements:
         """TensorRT-LLM's port, the container limits its own docs give, and telemetry.
 
@@ -319,6 +321,7 @@ class TRTLLMAdapter:
         model_path: str,
         position: object | None = None,  # noqa: ARG002
         endpoint_port: int | None = None,  # noqa: ARG002
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> list[str]:
         validated = TRTLLMConfig.model_validate(config, context=validated_context())
         # The model is ``serve``'s positional argument; ``trtllm-serve`` routes

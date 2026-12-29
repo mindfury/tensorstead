@@ -189,7 +189,12 @@ def _without_staging(client: TestClient) -> None:
 
     class _ConcurrentRuntime:
         @staticmethod
-        def container_requirements(_config: dict, _position: object) -> object:
+        def container_requirements(
+            _config: dict,
+            _position: object,
+            *,
+            runtime_version: str | None = None,  # noqa: ARG004
+        ) -> object:
             return ContainerRequirements()
 
     client.app.state.lifecycle_service._adapters = {  # type: ignore[attr-defined]

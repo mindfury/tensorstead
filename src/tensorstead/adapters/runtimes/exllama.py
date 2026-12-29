@@ -405,6 +405,8 @@ class ExLlamaAdapter:
         self,
         config: dict[str, Any],
         position: object | None = None,  # noqa: ARG002
+        *,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> ContainerRequirements:
         """TabbyAPI's port, the shared memory its compose file asks for, and the mount.
 
@@ -450,6 +452,7 @@ class ExLlamaAdapter:
         model_path: str,
         position: object | None = None,  # noqa: ARG002
         endpoint_port: int | None = None,  # noqa: ARG002
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> list[str]:
         validated = ExLlamaConfig(**config)
         served = _resolve_model_dir(model_path, validated.model_subdir)

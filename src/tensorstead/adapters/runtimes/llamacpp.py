@@ -432,6 +432,8 @@ class LlamaCppAdapter:
         self,
         config: dict[str, Any],
         position: object | None = None,  # noqa: ARG002
+        *,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> ContainerRequirements:
         """llama.cpp needs nothing beyond the default container, but its own port.
 
@@ -496,6 +498,7 @@ class LlamaCppAdapter:
         model_path: str,
         position: object | None = None,  # noqa: ARG002
         endpoint_port: int | None = None,  # noqa: ARG002
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> list[str]:
         validated = LlamaCppConfig(**config)
         args = ["--model", _resolve_gguf(model_path, validated.model_file)]

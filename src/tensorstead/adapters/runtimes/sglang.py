@@ -300,6 +300,8 @@ class SGLangAdapter:
         self,
         config: dict[str, Any],
         position: NodePosition | None = None,
+        *,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> ContainerRequirements:
         """What SGLang needs from its container beyond argv.
 
@@ -406,6 +408,7 @@ class SGLangAdapter:
         model_path: str,
         position: NodePosition | None = None,
         endpoint_port: int | None = None,
+        runtime_version: str | None = None,  # noqa: ARG002 - port parity
     ) -> list[str]:
         validated = SGLangConfig.model_validate(config, context=validated_context())
         args = ["--model-path", model_path]

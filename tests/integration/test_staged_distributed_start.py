@@ -49,7 +49,12 @@ class _Staged:
     """A runtime whose ranks must be started in order."""
 
     @staticmethod
-    def container_requirements(_config: dict, _position: Any) -> ContainerRequirements:
+    def container_requirements(
+        _config: dict,
+        _position: Any,
+        *,
+        runtime_version: str | None = None,  # noqa: ARG004
+    ) -> ContainerRequirements:
         return ContainerRequirements(rendezvous_port=29500)
 
 
@@ -57,7 +62,12 @@ class _Concurrent:
     """A runtime whose ranks may start together — the ordinary case."""
 
     @staticmethod
-    def container_requirements(_config: dict, _position: Any) -> ContainerRequirements:
+    def container_requirements(
+        _config: dict,
+        _position: Any,
+        *,
+        runtime_version: str | None = None,  # noqa: ARG004
+    ) -> ContainerRequirements:
         return ContainerRequirements()
 
 
