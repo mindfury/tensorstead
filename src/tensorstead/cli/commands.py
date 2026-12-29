@@ -924,6 +924,13 @@ def deployment_create(
             "--from-export", help="Create from an exported deployment file instead of flags."
         ),
     ] = None,
+    runtime_version: Annotated[
+        str | None,
+        typer.Option(
+            "--runtime-version",
+            help="Version of the runtime in the image, e.g. 1.5.0 for TensorFold.",
+        ),
+    ] = None,
     json_mode: Annotated[
         bool, typer.Option("--json", help="Emit JSON for machine consumption.")
     ] = False,
@@ -935,6 +942,9 @@ def deployment_create(
     Either way the host is untouched.
     """
     if from_export:
+        if runtime_version is not None:
+            typer.echo("Set the runtime version in the export when using --from-export.", err=True)
+            raise typer.Exit(EXIT_USAGE)
         _create_from_export(from_export, json_mode, target_endpoint=endpoint)
         return
     if name is None or model is None or runtime is None or image is None:
@@ -945,7 +955,7 @@ def deployment_create(
         "name": name,
         "model_id": _get_model(model)["id"],
         "runtime_type": runtime,
-        "runtime_version": "latest",
+        "runtime_version": runtime_version if runtime_version is not None else "latest",
         "image_reference": image,
         "runtime_config": runtime_config,
         "participating_nodes": [_get_node(node_name)["id"] for node_name in node or []],
@@ -999,6 +1009,13 @@ def deployment_modify(
         str | None,
         typer.Option(
             "--image", help="Container image reference for the runtime, e.g. registry/repo:tag."
+        ),
+    ] = None,
+    runtime_version: Annotated[
+        str | None,
+        typer.Option(
+            "--runtime-version",
+            help="Version of the runtime in the image. Set this when upgrading TensorFold.",
         ),
     ] = None,
     node: Annotated[
@@ -1061,6 +1078,8 @@ def deployment_modify(
         payload["model_id"] = _get_model(model)["id"]
     if image is not None:
         payload["image_reference"] = image
+    if runtime_version is not None:
+        payload["runtime_version"] = runtime_version
     if node:
         payload["participating_nodes"] = [_get_node(node_name)["id"] for node_name in node]
     if endpoint is not None:

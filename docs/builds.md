@@ -321,9 +321,19 @@ ConnectX-7 port. Every node needs the same checkpoint, because each rank hashes
 its copy and the group refuses to serve if they differ. Rank 1 serves no API.
 The declared `runtime_version` decides how the ranks are placed: before 1.4 by
 the `TF_GLM_RANK`/`TF_GLM_WORLD` variables, from 1.4.0 by `--tp`/`--rank` argv
-(that release refuses the variables). 1.4.2 also requires a rank key file on
-every host (`TF_RANK_SECRET_FILE`, same contents on each) for a group that
-spans hosts; the adapter does not deliver one yet.
+(that release refuses the variables). Set `--runtime-version 1.5.0` alongside
+the image on `stead deployment create` or `modify`, or set `runtime_version`
+in MCP. Check the version against `tensorfold-native --version` in the image.
+
+TensorFold 1.4.2 and newer require a shared rank key file. Generate one random
+key (for example, `openssl rand -hex 32`) and store it as
+`tensorstead_tensorfold_rank_secret` in the Ansible Vault used by both nodes.
+The agent role writes a root-owned file with mode `0600`. For manually
+managed agents, set `TENSORSTEAD_TENSORFOLD_RANK_SECRET_FILE` in the agent
+environment to the absolute path of a private file with identical contents on
+both nodes. The image's runtime user must be able to read it. The agent mounts
+the file read-only and sets `TF_RANK_SECRET_FILE` to its container path.
+Upgrade both agents before the coordinator and before restarting the group.
 
 What the estate measured with 1.1.1, on the same stored checkpoints and
 requests as the vLLM deployments it was compared with:

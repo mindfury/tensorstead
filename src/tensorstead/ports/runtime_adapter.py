@@ -319,6 +319,8 @@ class ContainerRequirements:
     # forbade the mechanism and the legitimate need along with it. Requirements
     # say what must be true, not which flag to set.
     cache_at: str | None = None
+    # Host paths provisioned by the agent, mapped to read-only container targets.
+    managed_file_mounts: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

@@ -148,6 +148,11 @@ _TRANSPORT_SELECTION_ENVIRONMENT: dict[str, tuple[str, ...]] = {
     "adapters/runtimes/vllm.py": ("NCCL_SOCKET_IFNAME", "NCCL_IB_HCA"),
     "agent/routes/deployments.py": ("NCCL_IB_HCA", "NCCL_IB_GID_INDEX"),
     "agent/host_network.py": (),
+    # These settings point the agent and runtime at an operator-provisioned key.
+    "agent/tensorfold_rank_secret.py": (
+        "TENSORSTEAD_TENSORFOLD_RANK_SECRET_FILE",
+        "TF_RANK_SECRET_FILE",
+    ),
     # TensorFold's own group: its per-family position variables, and the
     # collective library's rendezvous and interface selection -- declared for a
     # binary the product runs, not called.

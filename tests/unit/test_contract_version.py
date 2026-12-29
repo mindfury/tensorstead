@@ -130,4 +130,4 @@ def test_policy_matches_p8_table() -> None:
     never a way to make a diff pass.
     """
     assert CONTRACT_VERSION_MAJOR == 1
-    assert CONTRACT_VERSION == "1.16"
+    assert CONTRACT_VERSION == "1.17"

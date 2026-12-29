@@ -92,7 +92,7 @@ _INTERFACE_VARIABLE = "NCCL_SOCKET_IFNAME"
 # this change gets -- and a >=1.4 image labelled otherwise fails loudly in the
 # runtime rather than being guessed at here.
 _POSITION_FLAGS_SINCE = (1, 4)
-_VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)")
+_VERSION = re.compile(r"^\s*v?(\d+)\.(\d+)(?:\.(\d+))?")
 
 
 def _placed_by_argv(runtime_version: str | None) -> bool:
@@ -105,6 +105,16 @@ def _placed_by_argv(runtime_version: str | None) -> bool:
     if match is None:
         return False
     return (int(match.group(1)), int(match.group(2))) >= _POSITION_FLAGS_SINCE
+
+
+def requires_rank_secret(runtime_version: str | None, node_count: int) -> bool:
+    """TensorFold 1.4.2 and newer authenticate ranks across hosts."""
+    match = _VERSION.match(runtime_version or "")
+    return (
+        node_count > 1
+        and match is not None
+        and (int(match[1]), int(match[2]), int(match[3] or 0)) >= (1, 4, 2)
+    )
 
 
 # TensorFold's groups are qualified for two GB10s; more is not covered.

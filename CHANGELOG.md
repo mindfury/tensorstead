@@ -7,6 +7,13 @@ is versioned separately (`stead status` reports both).
 
 ## [Unreleased]
 
+### Fixed
+- Cross-host TensorFold 1.4.2 and newer can use a shared rank key provisioned on
+  each agent. Start checks key availability, and restart checks live agent
+  compatibility before stopping the running deployment.
+- `stead deployment create` and `modify` accept `--runtime-version` so a
+  TensorFold image upgrade can record the version that controls rank placement.
+
 ## [1.15.0] - 2026-12-28
 
 ### Added

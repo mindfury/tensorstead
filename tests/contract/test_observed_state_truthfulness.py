@@ -251,7 +251,7 @@ def test_the_wire_contract_declares_inference_readiness() -> None:
     assert "inference_ready" in fields
     # Optional, so an agent below 1.2 simply omits it.
     assert fields["inference_ready"].default is None
-    assert CONTRACT_VERSION == "1.16"
+    assert CONTRACT_VERSION == "1.17"
 
 
 def test_an_agent_too_old_to_answer_is_unknown_not_broken() -> None:

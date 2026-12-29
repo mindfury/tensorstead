@@ -154,7 +154,9 @@ CONTRACT_VERSION_MAJOR = 1
 # revision has a runtime_version, so this is the restore_on_boot shape rather
 # than the file_selector shape: an agent must be upgraded before it starts
 # anything new.
-CONTRACT_VERSION_MINOR = 16
+DEPLOYMENT_CREATE_RUNTIME_VERSION_MINIMUM = (1, 16)
+# 1.17 reports whether a TensorFold rank key file is provisioned on the agent.
+CONTRACT_VERSION_MINOR = 17
 
 # The contract version this build speaks and reports in-band on every response.
 CONTRACT_VERSION = f"{CONTRACT_VERSION_MAJOR}.{CONTRACT_VERSION_MINOR}"

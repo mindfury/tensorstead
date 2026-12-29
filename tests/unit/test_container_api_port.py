@@ -93,6 +93,20 @@ def test_the_declared_port_is_the_one_published() -> None:
     assert created["ports"] == {"8080/tcp": 9001}
 
 
+def test_managed_file_mount_uses_a_read_only_docker_bind() -> None:
+    created = _created(
+        ContainerRequirements(managed_file_mounts={"/host/rank.key": "/run/tensorstead/rank.key"})
+    )
+    assert created["mounts"] == [
+        {
+            "Source": "/host/rank.key",
+            "Target": "/run/tensorstead/rank.key",
+            "Type": "bind",
+            "ReadOnly": True,
+        }
+    ]
+
+
 def test_vllms_mapping_is_unchanged() -> None:
     """Running vLLM deployments must be untouched by this change."""
     created = _created(VLLMAdapter().container_requirements({}))

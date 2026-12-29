@@ -110,6 +110,12 @@ class OperationUnsupportedByAgentError(DomainError):
     code = "operation_unsupported_by_agent"
 
 
+class TensorFoldRankSecretUnavailableError(DomainError):
+    """A TensorFold rank cannot authenticate with its peers."""
+
+    code = "tensorfold_rank_secret_unavailable"
+
+
 class StillReferencedError(DomainError):
     """Removal refused while a retained reference names the target."""
 

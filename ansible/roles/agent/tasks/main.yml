@@ -22,6 +22,17 @@
 # upgrade. An inventory that sets it still wins.
     - "{{ tensorstead_agent_cache_path | default('/var/lib/tensorstead/cache') }}"
 
+- name: Provision the TensorFold rank key
+  ansible.builtin.copy:
+    content: "{{ tensorstead_tensorfold_rank_secret }}"
+    dest: "{{ tensorstead_config_dir }}/tensorfold-rank.key"
+    owner: root
+    group: root
+    mode: '0600'
+  when: tensorstead_tensorfold_rank_secret is defined
+  no_log: true
+  diff: false
+
 - name: Configure agent environment
   ansible.builtin.template:
     src: agent.env.j2

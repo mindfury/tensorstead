@@ -52,6 +52,7 @@ class AgentInfoResponse(AgentContractModel):
     platform_facts: dict[str, Any] = Field(default_factory=dict)
     service_manager: str
     container_engine: ContainerEngineInfo
+    tensorfold_rank_secret_ready: bool = False
 
 
 class NodeResourceStorage(AgentContractModel):

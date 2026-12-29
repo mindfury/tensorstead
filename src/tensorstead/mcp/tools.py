@@ -630,7 +630,11 @@ def register_tools(server: Any, client: CoordinatorClient) -> None:
         model_id: Annotated[str, Field(description="Id of an acquired model (see model_list).")],
         runtime_type: Annotated[str, Field(description="Runtime type from runtime_list.")],
         runtime_version: Annotated[
-            str, Field(description="Runtime version label to record, e.g. latest.")
+            str,
+            Field(
+                description="Version of the runtime in the image. For distributed TensorFold, "
+                "supply the exact version, e.g. 1.5.0, because it controls rank placement."
+            ),
         ],
         image_reference: Annotated[
             str,
@@ -687,7 +691,11 @@ def register_tools(server: Any, client: CoordinatorClient) -> None:
             str | None, Field(description="Id of an acquired model (see model_list).")
         ] = None,
         runtime_version: Annotated[
-            str | None, Field(description="Runtime version label to record, e.g. latest.")
+            str | None,
+            Field(
+                description="Version of the runtime in the image. Update this with the image "
+                "when upgrading distributed TensorFold, e.g. 1.5.0."
+            ),
         ] = None,
         image_reference: Annotated[
             str | None,

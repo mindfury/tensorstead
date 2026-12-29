@@ -112,3 +112,23 @@ def test_modify_prints_the_recorded_config(mock_client: _MockClient) -> None:
     assert result.exit_code == 0, result.output
     assert "runtime config" in result.output
     assert "gpu_memory_utilization = 0.5" in result.output
+
+
+def test_modify_sends_the_image_and_runtime_version_together(mock_client: _MockClient) -> None:
+    result = CliRunner().invoke(
+        cli_app,
+        [
+            "deployment",
+            "modify",
+            "qwen36-27b",
+            "--image",
+            "local/tensorfold:1.5.0",
+            "--runtime-version",
+            "1.5.0",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert mock_client.patched == {
+        "image_reference": "local/tensorfold:1.5.0",
+        "runtime_version": "1.5.0",
+    }
