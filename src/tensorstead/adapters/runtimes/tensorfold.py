@@ -82,6 +82,7 @@ _POSITION_VARIABLES = (
 )
 _RENDEZVOUS_VARIABLE = "NCCL_COMM_ID"
 _INTERFACE_VARIABLE = "NCCL_SOCKET_IFNAME"
+_GLM_MTP_CHAIN_VARIABLE = "TF_GLM_MTP_CHAIN"
 
 # TensorFold placed ranks by those variables up to 1.3.4. 1.3.5 added `--tp`
 # and `--rank` and made the variables warn; 1.4.0 refuses them outright
@@ -141,6 +142,8 @@ _FORBIDDEN_EXTRA_ARGS: dict[str, str] = {
     "master": "the rendezvous address comes from the peer addresses, not from config",
     "master-port": "the rendezvous port is the adapter's own",
     "rank-secret": "names a host file the deployment record does not describe",
+    "TF-GLM-MTP-CHAIN": "set glm_mtp_chain to configure TF_GLM_MTP_CHAIN",
+    "tf-glm-mtp-chain": "set glm_mtp_chain to configure TF_GLM_MTP_CHAIN",
 }
 
 _ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
@@ -149,8 +152,8 @@ _ReasoningEffort = Literal["low", "medium", "high", "xhigh"]
 class TensorFoldConfig(BaseModel):
     """TensorFold's runtime-specific config schema.
 
-    A small, documented slice of ``tensorfold serve`` (``serve --help``, 1.1.1);
-    anything else goes through ``extra_args``.
+    Modelled ``tensorfold serve`` flags and container settings. Eligible
+    unmodelled flags go through ``extra_args``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -168,6 +171,10 @@ class TensorFoldConfig(BaseModel):
     drafts: bool | None = None
     # MTP depth for the families with MTP heads (at most 31 for Super VL).
     mtp_drafts: int | None = Field(default=None, ge=0, le=31)
+    # Cumulative probability floor for MTP proposals on supported models.
+    mtp_confidence: float | None = Field(default=None, strict=True, ge=0, le=1)
+    # Experimental CUDA GLM-5.3-Flash TP=2 path for greedy MTP.
+    glm_mtp_chain: bool | None = Field(default=None, strict=True)
     # An external drafter's acquired model directory -- a second set of weights
     # the agent must mount, so modelled, as llama.cpp's ``draft_model`` is.
     drafter: str | None = Field(default=None, min_length=1)
@@ -321,6 +328,8 @@ class TensorFoldAdapter:
         """
         validated = _config(config)
         environment = {"TENSORFOLD_NO_UPDATE_CHECK": "1"}
+        if validated.glm_mtp_chain is not None:
+            environment[_GLM_MTP_CHAIN_VARIABLE] = "1" if validated.glm_mtp_chain else "0"
         references = [validated.drafter] if validated.drafter else []
         if not _spans_nodes(position):
             return ContainerRequirements(
@@ -454,6 +463,8 @@ class TensorFoldAdapter:
             args += ["--no-drafts"]
         if validated.mtp_drafts is not None:
             args += ["--mtp-drafts", str(validated.mtp_drafts)]
+        if validated.mtp_confidence is not None:
+            args += ["--mtp-confidence", str(validated.mtp_confidence)]
         if validated.drafter is not None:
             if not Path(validated.drafter).is_dir():
                 raise ValueError(

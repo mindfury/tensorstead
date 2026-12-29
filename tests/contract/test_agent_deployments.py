@@ -233,6 +233,55 @@ def test_tensorfold_rank_key_is_supplied_only_to_groups_that_need_it(
         assert not container.requirements.managed_file_mounts
 
 
+@pytest.mark.parametrize("rank", [0, 1])
+def test_tensorfold_mtp_tuning_reaches_both_rank_launches(
+    client: TestClient,
+    model_path: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rank: int,
+) -> None:
+    rank_key = tmp_path / "rank.key"
+    rank_key.write_bytes(b"test key" * 4)
+    rank_key.chmod(0o600)
+    monkeypatch.setenv("TENSORSTEAD_TENSORFOLD_RANK_SECRET_FILE", str(rank_key))
+
+    deployment_id = "01J00000000000000000000001"
+    peers = ["192.0.2.10", "192.0.2.11"]
+    response = client.post(
+        "/agent/v1/deployments",
+        json={
+            "deployment_id": deployment_id,
+            "revision": 1,
+            "runtime_type": "tensorfold",
+            "runtime_version": "1.5.0",
+            "image_reference": "local/tensorfold:test",
+            "runtime_config": {"mtp_confidence": 0.5, "glm_mtp_chain": True},
+            "model_path": model_path,
+            "endpoint": f"{peers[0]}:8000",
+            "node_position": {
+                "node_index": rank,
+                "node_count": 2,
+                "self_address": peers[rank],
+                "peer_addresses": peers,
+            },
+        },
+        headers=_AUTH,
+    )
+    assert response.status_code == 200, response.text
+    engine = cast(FastAPI, client.app).state.container_engine
+    container = engine.containers[f"tensorstead-{deployment_id}"]
+    assert container.command_args[-6:] == [
+        "--mtp-confidence",
+        "0.5",
+        "--tp",
+        "2",
+        "--rank",
+        str(rank),
+    ]
+    assert container.requirements.environment["TF_GLM_MTP_CHAIN"] == "1"
+
+
 def test_stop_removes_the_container_name_for_a_later_restart(
     client: TestClient, model_path: str
 ) -> None:
